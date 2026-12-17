@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Scam Guard — Forensic Analysis</title>
     <meta name="description" content="A forensic scam check. You hand over the evidence; the agent reads it. Nothing you send is stored." />
-    <link rel="stylesheet" href="styles.css?v=20" />
+    <link rel="stylesheet" href="styles.css?v=25" />
   </head>
   <body>
     <!-- per-screen background images (you supply them in assets/); two layers crossfade -->
@@ -13,6 +13,11 @@
     <div id="bgimg-b" class="bgimg" aria-hidden="true"></div>
     <div class="bg-shade" aria-hidden="true"></div>
     <canvas id="bg3d" class="bg3d" aria-hidden="true"></canvas>
+
+    <!-- holographic HUD overlays: grid, scanlines, corner frame -->
+    <div class="hud-grid" aria-hidden="true"></div>
+    <div class="hud-scan" aria-hidden="true"></div>
+    <div class="hud-frame" aria-hidden="true"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span></div>
 
     <!-- SVG filter: jagged, crystalline "icy spike" edges for the landing wordmark -->
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -306,7 +311,7 @@
 
     <!-- Vendored Three.js (MIT, r128) so the 3D backdrop works fully offline. -->
     <script src="vendor/three.min.js"></script>
-    <script src="scene3d.js?v=7"></script>
-    <script src="app.js?v=15"></script>
+    <script src="scene3d.js?v=11"></script>
+    <script src="app.js?v=16"></script>
   </body>
 </html>

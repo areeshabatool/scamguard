@@ -31,7 +31,7 @@ LLM_RETRY_MAX_SECONDS = 20.0
 # Retry a MODEL step (extractor/detector/advisor) this many times if it returns an
 # unusable or malformed result, before the pipeline falls back to "unsure". Guards
 # against a rare bad model reply turning a clear verdict into "unsure".
-PIPELINE_MODEL_ATTEMPTS = 3
+PIPELINE_MODEL_ATTEMPTS = 5
 # JSON disk cache (keyed by model, system, user and tools). Under .cache/ (git-ignored).
 LLM_CACHE_DIR = REPO_ROOT / ".cache" / "llm"
 

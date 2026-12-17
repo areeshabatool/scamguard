@@ -1,10 +1,14 @@
-/* Scam Guard — WebGL backdrop (decorative only).
+/* Scam Guard — WebGL hero: a living particle sphere (decorative only).
 
-   A display layer and nothing more: it renders a 3D "forensic portal" (gold
-   concentric rings, a light beam, drifting embers, a particle field) behind the
-   app. It never reads a message, computes a verdict, or fetches anything.
-   app.js drives it with Scene3D.setState("idle" | "processing" | "verdict", key)
-   and Scene3D.setIntensity(0..1).
+   A display layer and nothing more. It renders a large breathing SPHERE made of
+   thousands of glowing points, with a continuous stream of particles flung
+   outward from its surface, a soft halo, and a distant starfield. It never reads
+   a message, computes a verdict, or fetches anything.
+
+   app.js drives it with:
+     Scene3D.setState("idle" | "processing" | "verdict", key)
+     Scene3D.setIntensity(0..1)
+     Scene3D.setPlanetVisible(true|false)   // fades the whole sphere in/out
 
    Built on the locally vendored Three.js (r128, global THREE). If WebGL or THREE
    is unavailable the module no-ops and the UI works unchanged. */
@@ -15,12 +19,13 @@ window.Scene3D = (function () {
   const canvas = document.getElementById("bg3d");
   if (!canvas || typeof THREE === "undefined") return NOOP;
 
-  let REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const GOLD = 0xd9a441;
-  const GOLD_HI = 0xf4d98b;
+  // Palette — gold core, verdict colours for the result.
+  const CORE = 0xd9a441;      // idle core gold
+  const CORE_HI = 0xf4d98b;   // bright gold
   const VERDICT_COLOR = {
-    scam: 0xe2574c, suspicious: 0xe8c06a, benign: 0x4bb377,
+    scam: 0xe2574c, suspicious: 0xe0a33a, benign: 0x4bb377,
     unsure: 0x9a8f7d, incomplete: 0x9a8f7d,
   };
 
@@ -30,181 +35,191 @@ window.Scene3D = (function () {
   } catch (e) { return NOOP; }
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
-  renderer.setClearColor(0x000000, 0); // transparent: the screen's background image shows through
+  renderer.setClearColor(0x000000, 0);
 
   const scene = new THREE.Scene();
-  scene.background = null; // transparent
-  scene.fog = new THREE.FogExp2(0x0a0806, 0.022);
+  scene.fog = new THREE.FogExp2(0x0a0806, 0.016);
 
-  const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 200);
-  camera.position.set(0, 3.4, 16);
-  camera.lookAt(0, 0.4, 0);
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 400);
+  camera.position.set(0, 0.4, 16);
+  camera.lookAt(0, 0, 0);
 
-  scene.add(new THREE.AmbientLight(0x4a3a24, 0.8));
-  const key = new THREE.PointLight(GOLD_HI, 1.2, 60);
-  key.position.set(0, 6, 8);
-  scene.add(key);
+  // The whole scene lives in one group we can fade / tilt.
+  const world = new THREE.Group();
+  scene.add(world);
 
-  // ---- gold ring portal ----
-  const portal = new THREE.Group();
-  portal.position.y = -1.6;
-  scene.add(portal);
+  const glowTex = radialGlowTexture(0xffffff);
+  const R = 4.7; // sphere radius
 
-  const rings = [];
-  const radii = [3.1, 4.3, 5.7, 7.3, 9.1];
-  radii.forEach(function (r, i) {
-    const geo = new THREE.TorusGeometry(r, 0.035 + i * 0.006, 10, 180);
-    const mat = new THREE.MeshBasicMaterial({
-      color: i % 2 ? GOLD_HI : GOLD, transparent: true, opacity: 0.5 - i * 0.05,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-    });
-    const m = new THREE.Mesh(geo, mat);
-    m.rotation.x = -Math.PI / 2;
-    m.rotation.z = Math.random() * Math.PI;
-    portal.add(m);
-    rings.push({ m: m, mat: mat, base: 0.5 - i * 0.05, spin: (i % 2 ? 1 : -1) * (0.0008 + i * 0.0004) });
-  });
-
-  // orbiting nodes on the rings (little glowing dots)
-  const nodeTex = radialGlowTexture(GOLD_HI);
-  const nodes = [];
-  for (let i = 0; i < 14; i++) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: nodeTex, color: 0xffffff, transparent: true, opacity: 0.9,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-    }));
-    sp.scale.setScalar(0.5);
-    portal.add(sp);
-    nodes.push({ sp: sp, r: radii[i % radii.length], a: Math.random() * Math.PI * 2, sp2: (Math.random() < 0.5 ? 1 : -1) * (0.002 + Math.random() * 0.004) });
+  // ---- 1. The sphere shell: thousands of points on a fibonacci sphere ----
+  const SHELL = 5200;
+  const shellGeo = new THREE.BufferGeometry();
+  const shellPos = new Float32Array(SHELL * 3);
+  const shellBase = new Float32Array(SHELL * 3);  // unit directions
+  const shellStart = new Float32Array(SHELL * 3); // scattered start (assemble-on-load)
+  const shellPhase = new Float32Array(SHELL);     // per-point breathing phase
+  const gold = (Math.sqrt(5) + 1) / 2;
+  for (let i = 0; i < SHELL; i++) {
+    // even distribution (fibonacci sphere)
+    const y = 1 - (i / (SHELL - 1)) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = 2 * Math.PI * i / gold;
+    const x = Math.cos(th) * rad, z = Math.sin(th) * rad;
+    shellBase[i * 3] = x; shellBase[i * 3 + 1] = y; shellBase[i * 3 + 2] = z;
+    shellPhase[i] = Math.random() * Math.PI * 2;
+    // scattered cloud the sphere assembles out of on first load
+    const sr = 14 + Math.random() * 24, sth = Math.random() * Math.PI * 2, sph = Math.acos(2 * Math.random() - 1);
+    shellStart[i * 3] = sr * Math.sin(sph) * Math.cos(sth);
+    shellStart[i * 3 + 1] = sr * Math.cos(sph);
+    shellStart[i * 3 + 2] = sr * Math.sin(sph) * Math.sin(sth);
+    shellPos[i * 3] = shellStart[i * 3];
+    shellPos[i * 3 + 1] = shellStart[i * 3 + 1];
+    shellPos[i * 3 + 2] = shellStart[i * 3 + 2];
   }
-
-  // central light beam (billboarded tall glow)
-  const beam = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: beamTexture(), color: GOLD_HI, transparent: true, opacity: 0.55,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  beam.scale.set(5, 22, 1);
-  beam.position.set(0, 4, -0.5);
-  scene.add(beam);
-
-  // floor glow
-  const floor = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: radialGlowTexture(GOLD), color: 0xffffff, transparent: true, opacity: 0.6,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  floor.scale.setScalar(16);
-  floor.position.set(0, -1.6, 0);
-  scene.add(floor);
-
-  // ---- verdict planet (shown on the results view) ----
-  // A large glowing sphere, red for scam / green for safe / amber otherwise.
-  const planetGroup = new THREE.Group();
-  planetGroup.position.set(-1, -9.5, -3);
-  scene.add(planetGroup);
-  const planetMat = new THREE.MeshStandardMaterial({
-    color: 0x180a0a, emissive: new THREE.Color(0xe2574c), emissiveIntensity: 0.8,
-    roughness: 0.9, metalness: 0.05, transparent: true, opacity: 0,
+  shellGeo.setAttribute("position", new THREE.BufferAttribute(shellPos, 3));
+  const shellMat = new THREE.PointsMaterial({
+    color: CORE, size: 0.085, map: glowTex, transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
   });
-  const planet = new THREE.Mesh(new THREE.SphereGeometry(8, 54, 54), planetMat);
-  planetGroup.add(planet);
-  // faint lat/long grid over the planet (atmospheric network lines)
-  const grid = new THREE.Mesh(
-    new THREE.SphereGeometry(8.08, 28, 18),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
-  );
-  planetGroup.add(grid);
-  const planetGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: radialGlowTexture(0xe2574c), color: 0xffffff, transparent: true, opacity: 0,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  planetGlow.scale.setScalar(40);
-  planetGroup.add(planetGlow);
+  const shell = new THREE.Points(shellGeo, shellMat);
+  world.add(shell);
 
-  // expanding pulse ring (processing)
-  const pulseMat = new THREE.MeshBasicMaterial({
-    color: GOLD_HI, transparent: true, opacity: 0, side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  const pulse = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.05, 90), pulseMat);
-  pulse.rotation.x = -Math.PI / 2;
-  pulse.position.y = -1.55;
-  portal.add(pulse);
-  let pulsePhase = 0;
-
-  // ---- embers rising ----
-  const EM = 90;
-  const emGeo = new THREE.BufferGeometry();
-  const emPos = new Float32Array(EM * 3);
-  const emSpd = new Float32Array(EM);
-  for (let i = 0; i < EM; i++) {
-    emPos[i * 3] = (Math.random() * 2 - 1) * 10;
-    emPos[i * 3 + 1] = Math.random() * 16 - 3;
-    emPos[i * 3 + 2] = (Math.random() * 2 - 1) * 7 - 2;
-    emSpd[i] = 0.006 + Math.random() * 0.016;
+  // a second, sparser inner cloud for depth
+  const INNER = 1400;
+  const innerGeo = new THREE.BufferGeometry();
+  const innerPos = new Float32Array(INNER * 3);
+  for (let i = 0; i < INNER; i++) {
+    const u = Math.random(), v = Math.random();
+    const th = 2 * Math.PI * u, ph = Math.acos(2 * v - 1);
+    const rr = R * (0.2 + 0.78 * Math.cbrt(Math.random()));
+    innerPos[i * 3] = rr * Math.sin(ph) * Math.cos(th);
+    innerPos[i * 3 + 1] = rr * Math.cos(ph);
+    innerPos[i * 3 + 2] = rr * Math.sin(ph) * Math.sin(th);
   }
-  emGeo.setAttribute("position", new THREE.BufferAttribute(emPos, 3));
-  const emMat = new THREE.PointsMaterial({
-    color: GOLD_HI, size: 0.12, transparent: true, opacity: 0.7,
-    blending: THREE.AdditiveBlending, depthWrite: false, map: radialGlowTexture(GOLD_HI),
+  innerGeo.setAttribute("position", new THREE.BufferAttribute(innerPos, 3));
+  const innerMat = new THREE.PointsMaterial({
+    color: CORE_HI, size: 0.05, map: glowTex, transparent: true, opacity: 0.4,
+    blending: THREE.AdditiveBlending, depthWrite: false,
   });
-  const embers = new THREE.Points(emGeo, emMat);
-  scene.add(embers);
+  const innerCloud = new THREE.Points(innerGeo, innerMat);
+  world.add(innerCloud);
 
-  // ---- distant star/particle field ----
-  const PC = 360;
-  const pGeo = new THREE.BufferGeometry();
-  const pPos = new Float32Array(PC * 3);
-  for (let i = 0; i < PC; i++) {
-    const r = 16 + Math.random() * 28, th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-    pPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
-    pPos[i * 3 + 1] = r * Math.cos(ph) * 0.7 + 4;
-    pPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th) - 8;
+  // ---- 2. Emitted particles: streaming outward from the surface ----
+  const EMIT = 2000;
+  const emitGeo = new THREE.BufferGeometry();
+  const emitPos = new Float32Array(EMIT * 3);
+  const emitCol = new Float32Array(EMIT * 3);
+  const emitVel = new Float32Array(EMIT * 3);
+  const emitLife = new Float32Array(EMIT);
+  const emitMax = new Float32Array(EMIT);
+  function spawn(i, boost) {
+    // pick a random point on the shell, fling it radially outward with spread
+    const k = (Math.random() * SHELL) | 0;
+    const dx = shellBase[k * 3], dy = shellBase[k * 3 + 1], dz = shellBase[k * 3 + 2];
+    emitPos[i * 3] = dx * R; emitPos[i * 3 + 1] = dy * R; emitPos[i * 3 + 2] = dz * R;
+    const sp = (0.012 + Math.random() * 0.03) * (boost || 1);
+    const jx = (Math.random() - 0.5) * 0.02, jy = (Math.random() - 0.5) * 0.02, jz = (Math.random() - 0.5) * 0.02;
+    emitVel[i * 3] = dx * sp + jx; emitVel[i * 3 + 1] = dy * sp + jy; emitVel[i * 3 + 2] = dz * sp + jz;
+    emitMax[i] = 70 + Math.random() * 90;
+    emitLife[i] = emitMax[i];
   }
-  pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
-  const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({
-    color: 0x8a6d3a, size: 0.07, transparent: true, opacity: 0.5,
+  for (let i = 0; i < EMIT; i++) {
+    spawn(i, 1);
+    emitLife[i] = Math.random() * emitMax[i]; // stagger so the stream is continuous from frame 1
+  }
+  emitGeo.setAttribute("position", new THREE.BufferAttribute(emitPos, 3));
+  emitGeo.setAttribute("color", new THREE.BufferAttribute(emitCol, 3));
+  const emitMat = new THREE.PointsMaterial({
+    size: 0.12, map: glowTex, vertexColors: true, transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const emit = new THREE.Points(emitGeo, emitMat);
+  world.add(emit);
+
+  // ---- 3. Halo glow behind the sphere ----
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: radialGlowTexture(CORE), color: 0xffffff, transparent: true, opacity: 0.55,
     blending: THREE.AdditiveBlending, depthWrite: false,
   }));
-  scene.add(particles);
+  halo.scale.setScalar(R * 5.2);
+  halo.position.set(0, 0, -1.5);
+  world.add(halo);
+
+  // ---- 4. Distant starfield ----
+  const STARS = 520;
+  const starGeo = new THREE.BufferGeometry();
+  const starPos = new Float32Array(STARS * 3);
+  for (let i = 0; i < STARS; i++) {
+    const r = 26 + Math.random() * 60, th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
+    starPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+    starPos[i * 3 + 1] = r * Math.cos(ph);
+    starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th) - 10;
+  }
+  starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    color: 0x8a7446, size: 0.09, map: glowTex, transparent: true, opacity: 0.5,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  world.add(stars);
 
   // ---- animated params ----
   const params = {
-    speed: 1, speedT: 1,
+    color: new THREE.Color(CORE), colorT: new THREE.Color(CORE),
+    energy: 1, energyT: 1,         // emission + motion
     glow: 1, glowT: 1,
-    color: new THREE.Color(GOLD), colorT: new THREE.Color(GOLD),
-    pulseOn: 0, pulseOnT: 0,
-    view: 0, viewT: 0, // 0 = ring portal, 1 = results planet
-    planetColor: new THREE.Color(0xe2574c), planetColorT: new THREE.Color(0xe2574c),
-    planetVis: 1, planetVisT: 1, // hidden when the user supplies a results background image
+    vis: 1, visT: 1,               // whole-sphere fade
     intensity: 1,
+    burst: 0,                      // transient burst factor on verdict
   };
-  let mode = "idle", verdictHold = 0;
+  let mode = "idle";
+  const _c = new THREE.Color();
 
   function setState(next, key) {
     if (next === "processing") {
-      mode = "processing"; params.speedT = 2.6; params.glowT = 1.7;
-      params.colorT.setHex(GOLD_HI); params.pulseOnT = 1; params.viewT = 0;
+      mode = "processing";
+      params.colorT.setHex(CORE_HI); params.energyT = 2.4; params.glowT = 1.6;
     } else if (next === "verdict") {
       mode = "verdict";
-      const c = VERDICT_COLOR[key] != null ? VERDICT_COLOR[key] : GOLD;
-      params.speedT = 1.3; params.glowT = 1.9; params.colorT.setHex(c); params.pulseOnT = 0;
-      params.viewT = 1; params.planetColorT.setHex(c); // results: show the planet, tinted
-      verdictHold = 0; // hold the planet view until the user leaves results
+      const hex = VERDICT_COLOR[key] != null ? VERDICT_COLOR[key] : CORE;
+      params.colorT.setHex(hex); params.energyT = 1.5; params.glowT = 1.9;
+      params.color.lerp(params.colorT, 0.55); // head-start so the verdict colour lands fast
+      params.burst = 1; // one outward shock of particles
     } else {
-      mode = "idle"; params.speedT = 1; params.glowT = 1; params.colorT.setHex(GOLD); params.pulseOnT = 0; params.viewT = 0;
+      mode = "idle";
+      params.colorT.setHex(CORE); params.energyT = 1; params.glowT = 1;
     }
   }
   function setIntensity(v) { params.intensity = Math.max(0, Math.min(1, v)); }
-  // Hide the WebGL planet when a results background image is supplied (and vice-versa).
-  function setPlanetVisible(b) { params.planetVisT = b ? 1 : 0; }
+  function setPlanetVisible(b) { params.visT = b ? 1 : 0; }
 
   // ---- pointer parallax ----
   let tmx = 0, tmy = 0, mx = 0, my = 0;
-  if (!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches)) {
+  let hasPointer = false;
+  const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  if (!coarse) {
     window.addEventListener("pointermove", function (e) {
       tmx = (e.clientX / window.innerWidth) * 2 - 1;
       tmy = (e.clientY / window.innerHeight) * 2 - 1;
+      hasPointer = true;
     }, { passive: true });
+    window.addEventListener("pointerleave", function () { hasPointer = false; }, { passive: true });
+  }
+  // click / tap anywhere → shockwave burst from the sphere
+  window.addEventListener("pointerdown", function () {
+    params.burst = Math.min(1.25, params.burst + 0.75);
+    params.glow = Math.max(params.glow, 1.6);
+  }, { passive: true });
+
+  // cursor projected onto the sphere's plane (z = 0), for the interactive bulge
+  const pointerW = new THREE.Vector3();
+  const _nd = new THREE.Vector3();
+  const _pl = new THREE.Vector3();
+  function updatePointerWorld() {
+    if (coarse || !hasPointer) { pointerW.set(0, 0, 40); return; } // park it far away = no bulge
+    _nd.set(tmx, -tmy, 0.5).unproject(camera).sub(camera.position).normalize();
+    if (Math.abs(_nd.z) < 1e-4) { pointerW.set(0, 0, 40); return; }
+    const tp = -camera.position.z / _nd.z;
+    pointerW.set(camera.position.x + _nd.x * tp, camera.position.y + _nd.y * tp, 0);
   }
 
   function onResize() {
@@ -222,90 +237,106 @@ window.Scene3D = (function () {
   });
 
   let t = 0;
+  let intro = 0; // 0 → 1 assemble-from-dust progress
+  const BULGE_R = 3.3, BULGE_K = 2.2; // interactive bulge reach + strength
   function frame() {
     t += 1;
-    const I = 0.25 + params.intensity * 0.75; // intensity floor so it never fully stops looking alive
-    params.speed += (params.speedT - params.speed) * 0.05;
+    const I = 0.3 + params.intensity * 0.7; // floor so it always looks alive
+    if (intro < 1) intro = Math.min(1, intro + 0.009);
+    const asm = intro >= 1 ? 1 : intro * intro * (3 - 2 * intro); // smoothstep
+    params.color.lerp(params.colorT, 0.05);
+    params.energy += (params.energyT - params.energy) * 0.05;
     params.glow += (params.glowT - params.glow) * 0.06;
-    params.color.lerp(params.colorT, 0.06);
-    params.pulseOn += (params.pulseOnT - params.pulseOn) * 0.08;
-    params.view += (params.viewT - params.view) * 0.08;
-    params.planetVis += (params.planetVisT - params.planetVis) * 0.12;
-    params.planetColor.lerp(params.planetColorT, 0.06);
-    if (verdictHold > 0) { verdictHold -= 1; if (verdictHold === 0 && mode === "verdict") setState("idle"); }
+    params.vis += (params.visT - params.vis) * 0.1;
+    if (params.burst > 0) params.burst *= 0.92;
 
-    const spd = params.speed * I;
-    const pf = 1 - params.view; // portal fades as the planet comes in
+    const en = params.energy * I;
+    const vis = params.vis;
+    const cr = params.color.r, cg = params.color.g, cb = params.color.b;
 
-    // rings
-    for (let i = 0; i < rings.length; i++) {
-      const r = rings[i];
-      r.m.rotation.z += r.spin * spd * 6;
-      r.mat.opacity = r.base * params.glow * pf;
-      r.mat.color.lerp(params.color, 0.04);
+    updatePointerWorld();
+    shell.updateMatrixWorld();
+    _pl.copy(pointerW); shell.worldToLocal(_pl); // cursor in the sphere's own (rotating) frame
+    const px = _pl.x, py = _pl.y, pz = _pl.z;
+    const bulge = BULGE_K * asm * (1 + params.burst * 0.8);
+
+    // breathing sphere shell + assemble-on-load + cursor bulge
+    const sPos = shellGeo.attributes.position.array;
+    const breathe = 1 + Math.sin(t * 0.012) * 0.03 + params.burst * 0.12;
+    for (let i = 0; i < SHELL; i++) {
+      const bx = shellBase[i * 3], by = shellBase[i * 3 + 1], bz = shellBase[i * 3 + 2];
+      let rr = R * (breathe + Math.sin(t * 0.03 + shellPhase[i]) * 0.012);
+      let tx = bx * rr, ty = by * rr, tz = bz * rr;
+      // interactive bulge: points near the cursor push outward
+      if (bulge > 0.001) {
+        const dx = tx - px, dy = ty - py, dz = tz - pz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < BULGE_R * BULGE_R) {
+          const d = Math.sqrt(d2), f = 1 - d / BULGE_R, k = f * f * bulge;
+          tx += bx * k; ty += by * k; tz += bz * k;
+        }
+      }
+      if (asm < 1) { // still assembling from the scattered cloud
+        tx = shellStart[i * 3] + (tx - shellStart[i * 3]) * asm;
+        ty = shellStart[i * 3 + 1] + (ty - shellStart[i * 3 + 1]) * asm;
+        tz = shellStart[i * 3 + 2] + (tz - shellStart[i * 3 + 2]) * asm;
+      }
+      sPos[i * 3] = tx; sPos[i * 3 + 1] = ty; sPos[i * 3 + 2] = tz;
     }
-    // nodes orbit
-    for (let i = 0; i < nodes.length; i++) {
-      const n = nodes[i];
-      n.a += n.sp2 * spd * 6;
-      n.sp.position.set(Math.cos(n.a) * n.r, 0.05, Math.sin(n.a) * n.r);
-      n.sp.material.color.lerp(params.color, 0.04);
-      n.sp.material.opacity = 0.9 * params.glow * pf;
+    shellGeo.attributes.position.needsUpdate = true;
+    shellMat.color.copy(params.color);
+    shellMat.opacity = 0.92 * vis * (0.85 + 0.15 * Math.sin(t * 0.05));
+    _c.copy(params.color).lerp(new THREE.Color(0xffffff), 0.5);
+    innerMat.color.copy(_c);
+    innerMat.opacity = 0.4 * vis;
+
+    // slow sphere rotation
+    shell.rotation.y += 0.0016 * en;
+    innerCloud.rotation.y -= 0.0022 * en;
+    shell.rotation.x = Math.sin(t * 0.003) * 0.08;
+
+    // emitted stream
+    const ePos = emitGeo.attributes.position.array;
+    const eCol = emitGeo.attributes.color.array;
+    const spawnBoost = 1 + params.burst * 3;
+    const velScale = en * (1 + params.burst * 2.2);
+    for (let i = 0; i < EMIT; i++) {
+      emitLife[i] -= 1 * I;
+      if (emitLife[i] <= 0) { spawn(i, spawnBoost); }
+      ePos[i * 3] += emitVel[i * 3] * velScale;
+      ePos[i * 3 + 1] += emitVel[i * 3 + 1] * velScale;
+      ePos[i * 3 + 2] += emitVel[i * 3 + 2] * velScale;
+      // fade in over first 20%, out over the tail
+      const lf = emitLife[i] / emitMax[i];            // 1 -> 0
+      const fade = lf > 0.85 ? (1 - lf) / 0.15 : lf;  // ease in then out
+      const b = fade * vis;
+      eCol[i * 3] = cr * b; eCol[i * 3 + 1] = cg * b; eCol[i * 3 + 2] = cb * b;
     }
-    portal.rotation.y = Math.sin(t * 0.004) * 0.15 + mx * 0.25;
+    emitGeo.attributes.position.needsUpdate = true;
+    emitGeo.attributes.color.needsUpdate = true;
+    emit.rotation.copy(shell.rotation);
 
-    // beam + floor glow
-    beam.material.opacity = (0.4 + 0.15 * Math.sin(t * 0.05)) * params.glow * pf;
-    beam.material.color.lerp(params.color, 0.04);
-    floor.material.color.lerp(params.color, 0.04);
-    floor.material.opacity = 0.5 * params.glow * pf;
-    key.color.lerp(params.color, 0.04);
+    // halo
+    halo.material.color.copy(params.color);
+    halo.material.opacity = (0.4 + 0.18 * Math.sin(t * 0.04)) * params.glow * vis;
+    halo.scale.setScalar(R * (5 + Math.sin(t * 0.02) * 0.3 + params.burst * 1.2));
 
-    // pulse ring
-    pulsePhase += 0.012 * spd;
-    const pp = pulsePhase % 1;
-    pulse.scale.setScalar(0.8 + pp * 2.4);
-    pulse.material.opacity = params.pulseOn * (1 - pp) * 0.7 * pf;
-    pulse.material.color.copy(params.color);
-
-    // verdict planet
-    planet.rotation.y += 0.0012 * I;
-    grid.rotation.y -= 0.0009 * I;
-    planetMat.emissive.copy(params.planetColor);
-    planetMat.emissiveIntensity = 0.55 + 0.2 * Math.sin(t * 0.04);
-    const pv = params.view * params.planetVis;
-    planetMat.opacity = pv;
-    grid.material.color.copy(params.planetColor);
-    grid.material.opacity = pv * 0.14;
-    planetGlow.material.color.copy(params.planetColor);
-    planetGlow.material.opacity = pv * 0.75;
-
-    // embers
-    const ePos = emGeo.attributes.position.array;
-    for (let i = 0; i < EM; i++) {
-      ePos[i * 3 + 1] += emSpd[i] * spd;
-      if (ePos[i * 3 + 1] > 14) { ePos[i * 3 + 1] = -3; ePos[i * 3] = (Math.random() * 2 - 1) * 10; }
-    }
-    emGeo.attributes.position.needsUpdate = true;
-    emMat.opacity = 0.6 * params.glow * pf;
-
-    particles.rotation.y += 0.0004 * spd;
+    stars.rotation.y += 0.0003 * I;
 
     // camera parallax
     mx += (tmx - mx) * 0.04; my += (tmy - my) * 0.04;
-    camera.position.x = mx * 1.6;
-    camera.position.y = 3.4 - my * 1.0;
-    camera.lookAt(0, 0.4, 0);
+    camera.position.x = mx * 2.2;
+    camera.position.y = 0.4 - my * 1.4;
+    camera.lookAt(0, 0, 0);
 
     renderer.render(scene, camera);
   }
 
   function loop() { if (paused || REDUCED) return; frame(); requestAnimationFrame(loop); }
-
-  if (REDUCED) { frame(); renderer.render(scene, camera); }
+  if (REDUCED) { intro = 1; frame(); renderer.render(scene, camera); } // show the sphere already assembled
   else requestAnimationFrame(loop);
 
-  // ---- texture helpers ----
+  // ---- texture helper ----
   function radialGlowTexture(hex) {
     const c = document.createElement("canvas"); c.width = c.height = 128;
     const g = c.getContext("2d");
@@ -313,23 +344,9 @@ window.Scene3D = (function () {
     const r = Math.round(col.r * 255), gg = Math.round(col.g * 255), bb = Math.round(col.b * 255);
     const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
     grad.addColorStop(0, "rgba(" + r + "," + gg + "," + bb + ",1)");
-    grad.addColorStop(0.35, "rgba(" + r + "," + gg + "," + bb + ",0.4)");
+    grad.addColorStop(0.3, "rgba(" + r + "," + gg + "," + bb + ",0.55)");
     grad.addColorStop(1, "rgba(" + r + "," + gg + "," + bb + ",0)");
     g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
-    return new THREE.CanvasTexture(c);
-  }
-  function beamTexture() {
-    const c = document.createElement("canvas"); c.width = 64; c.height = 256;
-    const g = c.getContext("2d");
-    const grad = g.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, "rgba(244,217,139,0)");
-    grad.addColorStop(0.5, "rgba(244,217,139,0.55)");
-    grad.addColorStop(1, "rgba(244,217,139,0)");
-    g.fillStyle = grad; g.fillRect(0, 0, 64, 256);
-    // horizontal falloff
-    const h = g.createLinearGradient(0, 0, 64, 0);
-    h.addColorStop(0, "rgba(0,0,0,1)"); h.addColorStop(0.5, "rgba(0,0,0,0)"); h.addColorStop(1, "rgba(0,0,0,1)");
-    g.globalCompositeOperation = "destination-out"; g.fillStyle = h; g.fillRect(0, 0, 64, 256);
     return new THREE.CanvasTexture(c);
   }
 

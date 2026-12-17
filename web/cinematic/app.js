@@ -299,12 +299,15 @@
     $("verdict-word").textContent = info.word;
     $("verdict-risk").textContent = stateKey === "incomplete" ? "Need Clearer Input" : info.risk;
 
-    // threat score
+    // threat score — "unsure" means we could not get a clean read, so there is no
+    // real score to show (the backend's sentinel score would read as a misleading
+    // 100). Show a dash and an empty bar instead of a number that contradicts UNSURE.
     const score = Number(result.score) || 0;
+    const noScore = stateKey === "unsure" || stateKey === "incomplete";
     const threat = Math.round(score * 100);
-    $("threat-n").textContent = String(threat);
+    $("threat-n").textContent = noScore ? "—" : String(threat);
     const bar = $("threat-bar"); bar.textContent = "";
-    const on = Math.round(score * 10);
+    const on = noScore ? 0 : Math.round(score * 10);
     for (let i = 0; i < 10; i++) { const s = document.createElement("i"); if (i < on) s.className = "on"; bar.appendChild(s); }
 
     // warning signs = cues (real, substring-verified)
