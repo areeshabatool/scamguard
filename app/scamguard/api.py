@@ -93,20 +93,16 @@ async def analyze_endpoint(
 
     llm = _get_llm()
 
+    # Typed text always wins when present. A screenshot is only read (OCR'd) when the
+    # user typed no text, so an attached image never silently overrides a real message.
     ocr_result: OCRResult | None = None
-    if has_image:
+    if has_image and not has_text:
         data = await image.read()  # read into memory, never stored
         engine = _ocr_engine()
-        if engine is not None:
-            ocr_result = engine(data)
-        elif not has_text:
-            # No OCR engine and no typed text: an unreadable image -> "send a clearer input".
-            ocr_result = OCRResult(text="", confidence=0.0)
-        # else: image present but no OCR engine and text was typed -> analyze the typed text
-        # rather than discarding it (don't let an unreadable attachment hide a real message).
+        # No OCR engine -> a zero-confidence read -> "unsure, send a clearer input".
+        ocr_result = engine(data) if engine is not None else OCRResult(text="", confidence=0.0)
 
-    # Use the image's OCR text when we have an OCR result; otherwise the typed text.
-    text_in = None if ocr_result is not None else text
+    text_in = text if has_text else None
 
     if session_id:
         session = _sessions.setdefault(session_id, Session(llm, calibration_scores=_calibration()))

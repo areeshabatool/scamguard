@@ -25,9 +25,13 @@ OPENAI_MODEL = "gpt-4o-mini"
 
 # --- llm.py behavior ---
 # Retries are owned by tenacity in llm.py (the SDK client is created with max_retries=0).
-LLM_MAX_ATTEMPTS = 4
-LLM_RETRY_INITIAL_SECONDS = 1.0
+LLM_MAX_ATTEMPTS = 6
+LLM_RETRY_INITIAL_SECONDS = 0.5
 LLM_RETRY_MAX_SECONDS = 20.0
+# Retry a MODEL step (extractor/detector/advisor) this many times if it returns an
+# unusable or malformed result, before the pipeline falls back to "unsure". Guards
+# against a rare bad model reply turning a clear verdict into "unsure".
+PIPELINE_MODEL_ATTEMPTS = 5
 # JSON disk cache (keyed by model, system, user and tools). Under .cache/ (git-ignored).
 LLM_CACHE_DIR = REPO_ROOT / ".cache" / "llm"
 
