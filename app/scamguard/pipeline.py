@@ -29,6 +29,23 @@ FAILURE_ADVICE = "Abhi faisla nahi ho saka. Ehtiyatan kisi link par click na kar
 _MODEL_STEPS = (LLMError, ValidationError)
 
 
+def _retry_model(fn, attempts: int | None = None):
+    """Call a model step, retrying a few times on an unusable/malformed result.
+
+    A single bad reply from the model (a schema or refusal failure) should not turn a
+    clear verdict into "unsure"; retrying recovers it. After all attempts fail, the last
+    error propagates so the caller falls back to "unsure" (invariant 6 is preserved).
+    """
+    n = attempts if attempts is not None else config.PIPELINE_MODEL_ATTEMPTS
+    last: Exception | None = None
+    for _ in range(max(1, n)):
+        try:
+            return fn()
+        except _MODEL_STEPS as exc:
+            last = exc
+    raise last  # type: ignore[misc]
+
+
 def _fallback_advice(verdict: str) -> tuple[list[str], str]:
     """Safe advice from the fixed list when the advisor model is unavailable (invariant 7)."""
     ids = (
@@ -82,7 +99,7 @@ def analyze(
 
     # Step 4: extractor (MODEL).
     try:
-        facts = extract(llm, sanitized)
+        facts = _retry_model(lambda: extract(llm, sanitized))
     except _MODEL_STEPS as exc:
         step(4, "extract", "error", str(exc)[:80])
         return _model_failure(trace)
@@ -94,7 +111,7 @@ def analyze(
 
     # Step 6: detector (MODEL) - a bounded tool loop.
     try:
-        detection = detect(llm, sanitized)
+        detection = _retry_model(lambda: detect(llm, sanitized))
     except _MODEL_STEPS as exc:
         step(6, "detect", "error", str(exc)[:80])
         return _model_failure(trace)
@@ -110,7 +127,7 @@ def analyze(
 
     # Step 9: advisor (MODEL). A failure here must never leave a released "benign".
     try:
-        advice = advise(llm, sanitized, detection)
+        advice = _retry_model(lambda: advise(llm, sanitized, detection))
         action_ids, advice_text = advice.action_ids, advice.message
         step(9, "advise", "ok", f"ids={action_ids}")
     except _MODEL_STEPS as exc:

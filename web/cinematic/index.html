@@ -3,105 +3,310 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Scam Guard — Case File</title>
-    <meta name="description" content="A forensic scam check. You hand over the evidence; the detective reads it. Nothing you send is stored." />
-    <link rel="stylesheet" href="styles.css?v=3" />
+    <title>Scam Guard — Forensic Analysis</title>
+    <meta name="description" content="A forensic scam check. You hand over the evidence; the agent reads it. Nothing you send is stored." />
+    <link rel="stylesheet" href="styles.css?v=20" />
   </head>
   <body>
-    <!-- cosmetic layers (decorative only) -->
+    <!-- per-screen background images (you supply them in assets/); two layers crossfade -->
+    <div id="bgimg-a" class="bgimg" aria-hidden="true"></div>
+    <div id="bgimg-b" class="bgimg" aria-hidden="true"></div>
+    <div class="bg-shade" aria-hidden="true"></div>
+    <canvas id="bg3d" class="bg3d" aria-hidden="true"></canvas>
+
+    <!-- SVG filter: jagged, crystalline "icy spike" edges for the landing wordmark -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+      <filter id="frost" x="-15%" y="-15%" width="130%" height="130%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.012 0.11" numOctaves="2" seed="7" result="n" />
+        <feDisplacementMap in="SourceGraphic" in2="n" scale="9" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs></svg>
+
     <div class="grain" aria-hidden="true"></div>
     <div class="vignette" aria-hidden="true"></div>
-    <div class="letterbox lb-top" aria-hidden="true"></div>
-    <div class="letterbox lb-bottom" aria-hidden="true"></div>
-
-    <!-- safety: verdict + advice announced here the instant data arrives, never delayed -->
     <div id="announce" class="sr-only" role="status" aria-live="assertive"></div>
 
-    <!-- cold open -->
-    <div id="intro" class="intro">
-      <!-- beige evidence note, top-left (decorative prop) -->
-      <article class="intro-note" aria-hidden="true">
-        <p class="exhibit-h">Exhibit A · Forwarded message</p>
-        <p class="intro-note-body">Aap ka account <span class="hl-static">band ho jayega</span>. 6 digit code <span class="hl-static">abhi bhejein</span>…</p>
-      </article>
+    <!-- reusable reticle logo markup is cloned by app.js from this template -->
+    <template id="tpl-reticle">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle class="ret" cx="24" cy="24" r="18" />
+        <line class="ret" x1="24" y1="1" x2="24" y2="11" />
+        <line class="ret" x1="24" y1="37" x2="24" y2="47" />
+        <line class="ret" x1="1" y1="24" x2="11" y2="24" />
+        <line class="ret" x1="37" y1="24" x2="47" y2="24" />
+        <circle class="ret-dot" cx="24" cy="24" r="4.5" />
+      </svg>
+    </template>
 
-      <div class="intro-inner">
-        <h1 class="title-card"><span class="t-scam">SCAM</span> <span class="t-guard">GUARD</span></h1>
-        <p class="tagline" dir="auto">Saboot dijiye. Baaqi tehqeeq hamari.</p>
-        <button id="skip-intro" class="btn-ghost" type="button">Skip intro</button>
-      </div>
-    </div>
+    <!-- ===== sidebar rail ===== -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary">
+      <span class="logo side-logo" data-reticle></span>
+      <button class="nav-item" data-go="dashboard" data-nav="dashboard">
+        <svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /></svg>Home
+      </button>
+      <button class="nav-item" data-go="archive" data-nav="archive">
+        <svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3z" /></svg>Archive
+      </button>
+      <button class="nav-item" data-go="settings" data-nav="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2M16.5 16.5l2 2M18.5 5.5l-2 2M7.5 16.5l-2 2" /></svg>Settings
+      </button>
+      <button class="nav-item" data-go="about" data-nav="about">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h0" /></svg>About
+      </button>
+    </aside>
 
-    <main id="stage" class="stage" hidden>
-      <div class="wrap">
-        <header class="masthead">
-          <span class="brand"><span class="sweep">SCAM GUARD</span></span>
-          <span id="case-meta" class="case-meta">CASE FILE 0000 · STANDBY</span>
-        </header>
+    <main id="screens">
+      <!-- ===== 1 · LANDING ===== -->
+      <section id="s-landing" class="screen landing is-active">
+        <span class="logo brand-top" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+        <button class="skip" type="button" data-go="dashboard">Skip Intro →</button>
+        <div class="landing-inner">
+          <h1 class="wordmark"><span class="w-scam">SCAM</span><span class="w-guard">GUARD</span></h1>
+          <p class="landing-tag">Every message has a story.<br />Every scam leaves evidence.</p>
+          <button class="btn-gold cta" type="button" data-go="dashboard">Initialize Investigation <span class="arr">→</span></button>
+        </div>
+      </section>
 
-        <!-- evidence tray -->
-        <form id="form" class="tray" autocomplete="off">
-          <div class="tray-grid">
-            <div>
-              <label class="lbl" for="text">Evidence — paste the message</label>
-              <textarea id="text" name="text" dir="auto" spellcheck="false"
-                placeholder="Paste the forwarded message here…"></textarea>
+      <!-- ===== 2 · DASHBOARD ===== -->
+      <section id="s-dashboard" class="screen with-nav">
+        <div class="screen-inner">
+          <div class="topbar">
+            <span class="logo" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+            <span class="meta"><span class="status-dot">System Online</span> · Case <span id="dash-case">0001</span></span>
+          </div>
+          <p class="eyebrow">Forensic Intake</p>
+          <h2 class="h-title">Let's examine the evidence.</h2>
+          <p class="h-sub">Submit a suspicious message or screenshot for forensic analysis.</p>
+
+          <form id="intake" autocomplete="off">
+            <div class="dash-grid">
+              <div class="panel evidence-panel rise">
+                <div class="panel-h"><span>✉ Message Evidence</span><span class="num" id="type-tag">01 / TEXT</span></div>
+                <textarea id="text" dir="auto" spellcheck="false" placeholder="Paste the forwarded message here…"></textarea>
+                <span class="char-count"><span id="char-n">0</span> characters</span>
+              </div>
+
+              <label class="panel drop-card rise" id="drop" for="image">
+                <svg class="dc-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 16l5-5 4 4 3-3 6 6" /><circle cx="9" cy="9" r="1.6" /></svg>
+                <span class="dc-title">Upload Screenshot</span>
+                <span class="dc-sub" id="drop-sub">Drag &amp; drop or click</span>
+                <input id="image" type="file" accept="image/*" hidden />
+              </label>
+
+              <label class="panel drop-card rise" for="session_id">
+                <svg class="dc-icon" viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3z" /></svg>
+                <span class="dc-title">Case Reference</span>
+                <span class="dc-sub">Optional ID</span>
+                <input id="session_id" type="text" dir="auto" placeholder="e.g. case-01"
+                  style="margin-top:0.6rem;background:rgba(10,8,5,0.6);border:1px solid var(--line);border-radius:8px;padding:0.45rem 0.6rem;color:var(--cream);font-family:var(--mono);font-size:0.8rem;text-align:center;width:90%;" />
+              </label>
             </div>
-            <div class="tray-side">
-              <label class="lbl" for="image">Or a screenshot</label>
-              <input id="image" name="image" type="file" accept="image/*" />
-              <label class="lbl" for="session_id">Case id <span class="muted">(optional)</span></label>
-              <input id="session_id" name="session_id" type="text" dir="auto" placeholder="e.g. case-01" />
-              <div class="tray-actions">
-                <button id="submit" class="btn-primary" type="submit">Hand over evidence</button>
-                <button id="reset" class="btn-ghost" type="button">Clear</button>
+            <div class="dash-cta">
+              <button class="btn-gold" id="investigate" type="submit">Initiate Investigation <span class="arr">→</span></button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- ===== 3 · PROCESSING ===== -->
+      <section id="s-processing" class="screen processing">
+        <span class="logo brand-top" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+        <span class="proc-top">Analyzing Evidence… <span class="spinner"></span></span>
+        <div>
+          <ol id="pipeline" class="pipeline" aria-label="The nine forensic steps"></ol>
+          <p class="proc-caption" id="proc-caption">Examining submitted evidence…</p>
+          <div class="proc-platform"></div>
+        </div>
+      </section>
+
+      <!-- ===== 4 · RESULTS ===== -->
+      <section id="s-results" class="screen results" data-verdict="scam">
+        <div class="screen-inner">
+          <div class="topbar">
+            <span class="logo" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+            <span class="meta">Case <span id="res-case">0001</span> · <span id="res-date">—</span>
+              <button class="icon-btn" id="download" title="Download report" type="button">
+                <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+              </button>
+            </span>
+          </div>
+
+          <div class="res-grid">
+            <!-- original evidence -->
+            <div class="panel evidence-card rise">
+              <div class="panel-h"><span>Original Evidence</span></div>
+              <pre id="ev-text" class="ev-text" dir="auto"></pre>
+              <div class="ev-actions"><button class="btn-ghost" id="view-full" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                View Full Evidence</button></div>
+              <p class="res-trace" id="res-trace"></p>
+            </div>
+
+            <!-- verdict -->
+            <div class="panel verdict-card rise">
+              <div class="verdict-top">
+                <div class="verdict-main">
+                  <span class="verdict-ic beat" id="verdict-ic"></span>
+                  <div>
+                    <h2 class="verdict-word" id="verdict-word">SCAM</h2>
+                    <p class="verdict-risk" id="verdict-risk">High Risk</p>
+                  </div>
+                </div>
+                <div class="threat">
+                  <span class="t-label">Threat Score</span>
+                  <div class="t-score"><span id="threat-n">95</span> <small>/ 100</small></div>
+                  <div class="threat-bar" id="threat-bar"></div>
+                </div>
+              </div>
+
+              <div class="res-section">
+                <h3>Detected Warning Signs</h3>
+                <ul class="warn-list" id="warn-list"></ul>
+              </div>
+
+              <div class="res-section">
+                <h3>Recommended Action</h3>
+                <div class="action-row">
+                  <svg class="ai" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg>
+                  <div><p id="advice-main">—</p><p class="sub" id="advice-sub"></p></div>
+                </div>
               </div>
             </div>
           </div>
-          <div class="presenter">
-            <span class="presenter-lbl">Presenter</span>
-            <button class="scenario" type="button" data-scenario="scam"><kbd>1</kbd> Success</button>
-            <button class="scenario" type="button" data-scenario="blurry"><kbd>2</kbd> Blurry screenshot</button>
-            <button class="scenario" type="button" data-scenario="injection"><kbd>3</kbd> Injection attempt</button>
+
+          <div class="dash-cta"><button class="btn-ghost" data-go="dashboard" type="button">← New Investigation</button></div>
+        </div>
+      </section>
+
+      <!-- ===== 5 · ARCHIVE ===== -->
+      <section id="s-archive" class="screen with-nav">
+        <div class="screen-inner">
+          <div class="topbar">
+            <span class="logo" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+            <span class="meta"><span class="status-dot">System Online</span></span>
           </div>
-        </form>
+          <p class="eyebrow">Case Archive</p>
+          <h2 class="h-title">Investigation History</h2>
+          <p class="h-sub">Your past analysis cases (kept on this device only).</p>
 
-        <!-- the case: exhibit + verdict, two columns on wide screens -->
-        <section id="case" class="case" hidden>
-          <div class="case-grid">
-            <div class="col-left">
-              <article class="exhibit">
-                <p class="exhibit-h">Exhibit A · Forwarded message</p>
-                <pre id="evidence" class="evidence" dir="auto" tabindex="0"></pre>
-              </article>
-              <p class="inert-note">URLs are shown as plain text only — they are never opened.</p>
-
-              <h2 id="cues-head" class="section-h">Quoted cues</h2>
-              <p id="cue-tags" class="cue-tags" dir="auto"></p>
+          <div class="archive-tools">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
+              <input id="arch-search" type="text" placeholder="Search by case ID…" />
             </div>
-
-            <div class="col-right">
-              <p class="kicker">The verdict</p>
-              <p id="v-state" class="v-state"></p>
-              <p id="v-score" class="v-score"></p>
-              <hr class="rule" />
-              <div id="advice" class="credits" dir="auto"></div>
-            </div>
+            <select class="select" id="arch-filter">
+              <option value="all">All Results</option>
+              <option value="scam">Scam</option>
+              <option value="benign">Safe</option>
+              <option value="unsure">Unsure</option>
+            </select>
           </div>
 
-          <!-- nine-step film strip -->
-          <ol id="strip" class="strip" aria-label="The nine pipeline steps"></ol>
-          <p class="legend"><span class="g-model">◉</span> Model decides&nbsp;&nbsp;·&nbsp;&nbsp;<span class="g-code">□</span> Code decides</p>
-        </section>
+          <div class="case-grid" id="case-grid"></div>
+        </div>
+      </section>
 
-        <div id="error" class="error" hidden role="alert"></div>
+      <!-- ===== 6 · SETTINGS ===== -->
+      <section id="s-settings" class="screen with-nav">
+        <div class="screen-inner">
+          <div class="topbar">
+            <span class="logo" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+            <span class="meta"><span class="status-dot">System Online</span></span>
+          </div>
+          <p class="eyebrow">Configuration</p>
+          <h2 class="h-title">Settings</h2>
+          <p class="h-sub">Customize your experience.</p>
 
-        <footer class="colophon">
-          Message content is never logged or stored. This page only displays the API's result.
-        </footer>
-      </div>
+          <div class="settings-grid">
+            <div class="panel rise">
+              <div class="panel-h"><span>Appearance</span></div>
+              <div class="set-row">
+                <span class="set-label">Dark Theme</span>
+                <label class="switch"><input type="checkbox" id="opt-dark" checked /><span class="track"></span></label>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Animation Intensity</span>
+                <span class="range"><input type="range" id="opt-intensity" min="0" max="100" value="60" /><span class="range-val" id="intensity-val">Balanced</span></span>
+              </div>
+            </div>
+
+            <div class="panel rise">
+              <div class="panel-h"><span>Privacy &amp; Data</span></div>
+              <div class="set-row">
+                <div><span class="set-label">Keep History</span><br /><span class="set-sub">Off = nothing stored</span></div>
+                <label class="switch"><input type="checkbox" id="opt-history" /><span class="track"></span></label>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Data Retention</span>
+                <select class="select-inline" id="opt-retention"><option>7 Days</option><option selected>30 Days</option><option>90 Days</option></select>
+              </div>
+              <div class="set-row" style="border-bottom:0;">
+                <button class="btn-ghost" id="clear-history" type="button">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>
+                  Clear History</button>
+              </div>
+            </div>
+
+            <div class="panel rise">
+              <div class="panel-h"><span>Other Options</span></div>
+              <div class="set-row">
+                <span class="set-label">Reduced Motion</span>
+                <label class="switch"><input type="checkbox" id="opt-reduced" /><span class="track"></span></label>
+              </div>
+              <div class="set-row">
+                <span class="set-label">Sound Effects</span>
+                <label class="switch"><input type="checkbox" id="opt-sound" /><span class="track"></span></label>
+              </div>
+              <div class="set-row" style="border-bottom:0;">
+                <button class="btn-ghost" data-go="about" type="button">About ScamGuard</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== ABOUT ===== -->
+      <section id="s-about" class="screen with-nav">
+        <div class="screen-inner">
+          <div class="topbar">
+            <span class="logo" data-reticle><span class="logo-word"><b>SCAM</b><span>GUARD</span></span></span>
+            <span class="meta"><span class="status-dot">System Online</span></span>
+          </div>
+          <p class="eyebrow">About</p>
+          <h2 class="h-title">ScamGuard</h2>
+          <div class="about-body">
+            <p>An <b>injection-resistant, calibrated scam-detection agent</b> for English, Roman Urdu and Urdu messages. It reads a forwarded message or screenshot and returns <b>scam</b>, <b>suspicious</b>, <b>benign</b> or <b>unsure</b> with short Roman Urdu advice.</p>
+            <p>A <b>9-step pipeline</b> — only three steps call a model; the rest are plain, testable code. The message is always treated as <b>untrusted data</b>, URLs are checked but <b>never opened</b>, and nothing you forward is stored by default. This screen is <b>display only</b>: it never changes a verdict.</p>
+            <p style="color:var(--faint);font-family:var(--mono);font-size:0.8rem;">STEAM Project 2026 · IBA Public School Sukkur</p>
+          </div>
+        </div>
+      </section>
     </main>
 
-    <script src="app.js?v=3"></script>
+    <!-- showcase-mode: aspect-locked stage holds the current image + live overlays -->
+    <div id="sc-stage" class="sc-stage" aria-hidden="false">
+      <div class="ov" data-ov="landing">
+        <button class="sc-hot" style="left:34%;top:83%;width:32%;height:13%" data-sc="toDash" aria-label="Initialize investigation"></button>
+      </div>
+      <div class="ov" data-ov="dashboard">
+        <textarea id="sc-text" class="sc-ta" style="left:15.3%;top:54%;width:38.5%;height:22%" dir="auto" spellcheck="false"></textarea>
+        <button class="sc-hot initiate" style="left:35.9%;top:86%;width:28.7%;height:11%" data-sc="run" aria-label="Initiate investigation"></button>
+        <button class="sc-hot" style="left:1.2%;top:40%;width:9.5%;height:13%" data-go="archive" aria-label="Archive"></button>
+        <button class="sc-hot" style="left:1.2%;top:57%;width:9.5%;height:13%" data-go="settings" aria-label="Settings"></button>
+        <button class="sc-hot" style="left:1.2%;top:75%;width:9.5%;height:13%" data-go="about" aria-label="About"></button>
+      </div>
+      <div class="ov" data-ov="processing"><div class="sc-pulse"></div></div>
+      <div class="ov" data-ov="results"></div>
+      <div class="ov" data-ov="archive"></div>
+      <div class="ov" data-ov="settings"></div>
+      <div class="ov" data-ov="about"></div>
+    </div>
+    <div class="sc-scan" aria-hidden="true"></div>
+    <div class="sc-hint" id="sc-hint">Click to continue · type &amp; run · keys 1 2 A S H</div>
+
+    <!-- Vendored Three.js (MIT, r128) so the 3D backdrop works fully offline. -->
+    <script src="vendor/three.min.js"></script>
+    <script src="scene3d.js?v=7"></script>
+    <script src="app.js?v=15"></script>
   </body>
 </html>

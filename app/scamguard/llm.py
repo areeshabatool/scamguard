@@ -530,6 +530,7 @@ class OpenAILLM:
             return self.client.chat.completions.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
+                temperature=0.2,  # low = consistent output; small spread lets a retry recover
                 messages=messages,
                 tools=tools,
                 tool_choice=tool_choice,
